@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="🇪🇸 Español Mission" />
+  <title>🇪🇸 Español Mission</title>
+  <style>* {margin:0;padding:0;box-sizing:border-box} body {background:#07070E}</style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script>
+    window.storage = {
+      get: async (key) => { try { const v = localStorage.getItem(key); return v ? {key, value: v} : null } catch { return null } },
+      set: async (key, value) => { try { localStorage.setItem(key, String(value)); return {key, value} } catch { return null } },
+      delete: async (key) => { try { localStorage.removeItem(key); return {key, deleted: true} } catch { return null } },
+      list: async (prefix) => { try { const keys = Object.keys(localStorage).filter(k => !prefix || k.startsWith(prefix)); return {keys} } catch { return {keys: []} } }
+    };
+  </script>
+  <script type="text/babel" data-presets="react">
+    const { useState, useEffect, useRef, useCallback } = React;
+    
+// ─── SPACED REPETITION ENGINE ───────────────────────────────────────────────
+// SM-2 inspired: each word has ease, interval, reps, nextReview
+function updateSR(word, quality) {
+  // quality 0-5: 0-2 = wrong, 3-5 = correct
+  let { ease = 2.5, interval = 1, reps = 0 } = word;
+  if (quality >= 3) {
+    if (reps === 0) interval = 1;
+    else if (reps === 1) interval = 3;
+    else interval = Math.round(interval * ease);
+    reps += 1;
+    ease = Math.max(1.3, ease + 0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02));
+  } else {
+    reps = 0;
+    interval = 1;
+  }
+  const nextReview = Date.now() + interval * 24 * 60 * 60 * 1000;
+  return { ...word, ease, interval, reps, nextReview, lastQuality: quality };
+}
+
+function isDue(word) {
+  return !word.nextReview || Date.now() >= word.nextReview;
+}
+
+// ─── SEED VOCABULARY ────────────────────────────────────────────────────────
+const SEED_WORDS = [
+  // Begroetingen
+  { id: "w1", nl: "hallo", es: "hola", theme: "begroetingen", emoji: "👋" },
+  { id: "w2", nl: "goedemorgen", es: "buenos días", theme: "begroetingen", emoji: "🌅" },
+  { id: "w3", nl: "tot ziens", es: "hasta luego", theme: "begroetingen", emoji: "👋" },
+  { id: "w4", nl: "dankjewel", es: "gracias", theme: "begroetingen", emoji: "🙏" },
+  { id: "w5", nl: "alsjeblieft", es: "por favor", theme: "begroetingen", emoji: "🙏" },
+  { id: "w6", nl: "ja", es: "sí", theme: "begroetingen", emoji: "✅" },
+  { id: "w7", nl: "nee", es: "no", theme: "begroetingen", emoji: "❌" },
+  { id: "w8", nl: "sorry", es: "lo siento", theme: "begroetingen", emoji: "😅" },
+  // Café
+  { id: "w9", nl: "koffie", es: "café", theme: "café", emoji: "☕" },
+  { id: "w10", nl: "water", es: "agua", theme: "café", emoji: "💧" },
+  { id: "w11", nl: "bier", es: "cerveza", theme: "café", emoji: "🍺" },
+  { id: "w12", nl: "wijn", es: "vino", theme: "café", emoji: "🍷" },
+  { id: "w13", nl: "brood", es: "pan", theme: "café", emoji: "🍞" },
+  { id: "w14", nl: "rekening", es: "la cuenta", theme: "café", emoji: "🧾" },
+  { id: "w15", nl: "tafel", es: "mesa", theme: "café", emoji: "🪑" },
+  // Sport
+  { id: "w16", nl: "sporten", es: "hacer ejercicio", theme: "sport", emoji: "🏋️" },
+  { id: "w17", nl: "rennen", es: "correr", theme: "sport", emoji: "🏃" },
+  { id: "w18", nl: "zwemmen", es: "nadar", theme: "sport", emoji: "🏊" },
+  { id: "w19", nl: "sterk", es: "fuerte", theme: "sport", emoji: "💪" },
+  { id: "w20", nl: "moe", es: "cansado", theme: "sport", emoji: "😴" },
+  // Dagelijks
+  { id: "w21", nl: "huis", es: "casa", theme: "dagelijks", emoji: "🏠" },
+  { id: "w22", nl: "auto", es: "coche", theme: "dagelijks", emoji: "🚗" },
+  { id: "w23", nl: "geld", es: "dinero", theme: "dagelijks", emoji: "💰" },
+  { id: "w24", nl: "tijd", es: "tiempo", theme: "dagelijks", emoji: "⏰" },
+  { id: "w25", nl: "vriend", es: "amigo", theme: "dagelijks", emoji: "👫" },
+  { id: "w26", nl: "werk", es: "trabajo", theme: "dagelijks", emoji: "💼" },
+  { id: "w27", nl: "dag", es: "día", theme: "dagelijks", emoji: "📅" },
+  { id: "w28", nl: "nacht", es: "noche", theme: "dagelijks", emoji: "🌙" },
+  // Gevoel
+  { id: "w29", nl: "blij", es: "feliz", theme: "gevoel", emoji: "😊" },
+  { id: "w30", nl: "verdrietig", es: "triste", theme: "gevoel", emoji: "😢" },
+  { id: "w31", nl: "boos", es: "enfadado", theme: "gevoel", emoji: "😠" },
+  { id: "w32", nl: "rustig", es: "tranquilo", theme: "gevoel", emoji: "😌" },
+  { id: "w33", nl: "mooi", es: "bonito", theme: "gevoel", emoji: "✨" },
+  { id: "w34", nl: "lekker", es: "rico", theme: "gevoel", emoji: "😋" },
+];
+
+const THEMES = {
+  begroetingen: { label: "Begroetingen", emoji: "👋", color: "#4ECDC4" },
+  café: { label: "Café", emoji: "☕", color: "#FF6B35" },
+  sport: { label: "Sport", emoji: "🏋️", color: "#10B981" },
+  dagelijks: { label: "Dagelijks", emoji: "🏠", color: "#A855F7" },
+  gevoel: { label: "Gevoel", emoji: "❤️", color: "#F59E0B" },
+};
+
+const STORAGE_KEY = "jelle_spanish_v2";
+
+async function loadData() {
+  try {
+    const r = await window.storage.get(STORAGE_KEY);
+    if (r) return JSON.parse(r.value);
+  } catch {}
+  return {
+    xp: 0, level: 1, streak: 0, lastPlayed: null,
+    totalAnswered: 0, correct: 0,
+    words: Object.fromEntries(SEED_WORDS.map(w => [w.id, { ...w, ease: 2.5, interval: 1, reps: 0, nextReview: null, lastQuality: null }])),
+    badges: [],
+    sessionsCompleted: 0,
+  };
+}
+
+async function saveData(d) {
+  try { await window.storage.set(STORAGE_KEY, JSON.stringify(d)); } catch {}
+}
+
+async function callClaude(messages, system = "") {
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "claude-sonnet-4-20250514",
+      max_tokens: 1000,
+      system: system || undefined,
+      messages,
+    }),
+  });
+  const data = await res.json();
+  return data.content?.[0]?.text || "";
+}
+
+const XP_PER_LEVEL = 150;
+const BADGES = [
+  { id: "first", label: "Eerste les!", emoji: "🎉", condition: d => d.sessionsCompleted >= 1 },
+  { id: "streak3", label: "3 dagen op rij", emoji: "🔥", condition: d => d.streak >= 3 },
+  { id: "streak7", label: "Week streak!", emoji: "🔥🔥", condition: d => d.streak >= 7 },
+  { id: "words10", label: "10 woorden geleerd", emoji: "📚", condition: d => Object.values(d.words).filter(w => w.reps >= 2).length >= 10 },
+  { id: "words25", label: "25 woorden geleerd", emoji: "🧠", condition: d => Object.values(d.words).filter(w => w.reps >= 2).length >= 25 },
+  { id: "perfect", label: "Perfecte ronde!", emoji: "⭐", condition: d => d.lastSessionPerfect },
+  { id: "level5", label: "Level 5!", emoji: "🚀", condition: d => d.level >= 5 },
+];
+
+function App() {
+  const [data, setData] = useState(null);
+  const [view, setView] = useState("home");
+  const [session, setSession] = useState(null);
+  const [newBadges, setNewBadges] = useState([]);
+
+  useEffect(() => {
+    loadData().then(d => {
+      const today = new Date().toISOString().slice(0, 10);
+      const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+      if (d.lastPlayed && d.lastPlayed !== today && d.lastPlayed !== yesterday) d.streak = 0;
+      setData(d);
+    });
+  }, []);
+
+  function updateData(updater) {
+    setData(prev => {
+      const next = typeof updater === "function" ? updater(prev) : { ...prev, ...updater };
+      // check badges
+      const earned = BADGES.filter(b => !next.badges.includes(b.id) && b.condition(next)).map(b => b.id);
+      if (earned.length) {
+        next.badges = [...next.badges, ...earned];
+        setNewBadges(BADGES.filter(b => earned.includes(b.id)));
+        setTimeout(() => setNewBadges([]), 3000);
+      }
+      saveData(next);
+      return next;
+    });
+  }
+
+  function startSession(mode) {
+    const today = new Date().toISOString().slice(0, 10);
+    const words = Object.values(data.words);
+    // pick due words first, then random
+    const due = words.filter(isDue);
+    const notDue = words.filter(w => !isDue(w));
+    const pool = [...due, ...notDue].slice(0, mode === "blitz" ? 10 : 7);
+    const shuffled = pool.sort(() => Math.random() - 0.5);
+    setSession({ mode, words: shuffled, current: 0, score: 0, answers: [], startTime: Date.now() });
+    setView("game");
+  }
+
+  function finishSession(score, total, wordResults) {
+    const today = new Date().toISOString().slice(0, 10);
+    const xpGained = score * 15 + (score === total ? 30 : 0); // bonus for perfect
+    updateData(prev => {
+      const newWords = { ...prev.words };
+      wordResults.forEach(({ id, quality }) => {
+        if (newWords[id]) newWords[id] = updateSR(newWords[id], quality);
+      });
+      const newStreak = prev.lastPlayed === today ? prev.streak : (prev.lastPlayed === new Date(Date.now() - 86400000).toISOString().slice(0, 10) ? prev.streak + 1 : 1);
+      return {
+        ...prev,
+        xp: prev.xp + xpGained,
+        level: Math.floor((prev.xp + xpGained) / XP_PER_LEVEL) + 1,
+        streak: newStreak,
+        lastPlayed: today,
+        totalAnswered: prev.totalAnswered + total,
+        correct: prev.correct + score,
+        words: newWords,
+        sessionsCompleted: prev.sessionsCompleted + 1,
+        lastSessionPerfect: score === total,
+      };
+    });
+    setSession(prev => ({ ...prev, finalScore: score, finalTotal: total, xpGained, wordResults }));
+    setView("result");
+  }
+
+  if (!data) return <Loader />;
+
+  const learnedWords = Object.values(data.words).filter(w => w.reps >= 2).length;
+  const dueCount = Object.values(data.words).filter(isDue).length;
+
+  return (
+    <div style={{ minHeight: "100vh", background: "#07070E", color: "#EEEEF8", fontFamily: "'DM Sans', sans-serif", maxWidth: 480, margin: "0 auto", position: "relative" }}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Bebas+Neue&display=swap');
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        .btn { cursor: pointer; border: none; transition: transform 0.1s, opacity 0.15s; }
+        .btn:active { transform: scale(0.94); }
+        input { font-family: 'DM Sans', sans-serif; }
+        @keyframes popIn { 0%{transform:scale(0.5) translateY(20px);opacity:0} 70%{transform:scale(1.1)} 100%{transform:scale(1) translateY(0);opacity:1} }
+        @keyframes fadeUp { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+        @keyframes shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-8px)} 75%{transform:translateX(8px)} }
+        @keyframes confetti { 0%{transform:translateY(0) rotate(0deg);opacity:1} 100%{transform:translateY(60px) rotate(360deg);opacity:0} }
+        @keyframes pulse { 0%,100%{opacity:0.4} 50%{opacity:1} }
+      `}</style>
+
+      {/* Badge notification */}
+      {newBadges.length > 0 && (
+        <div style={{ position: "fixed", top: 60, left: "50%", transform: "translateX(-50%)", zIndex: 200, animation: "popIn 0.4s ease" }}>
+          {newBadges.map(b => (
+            <div key={b.id} style={{ background: "#1A1A2E", border: "1px solid #F59E0B40", borderRadius: 16, padding: "12px 20px", display: "flex", alignItems: "center", gap: 10, boxShadow: "0 8px 32px #00000060", marginBottom: 8 }}>
+              <span style={{ fontSize: 28 }}>{b.emoji}</span>
+              <div>
+                <div style={{ fontSize: 11, color: "#F59E0B", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.1em" }}>Badge verdiend!</div>
+                <div style={{ fontSize: 14, fontWeight: 600 }}>{b.label}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {view === "home" && <HomeView data={data} learnedWords={learnedWords} dueCount={dueCount} onStart={startSession} onVocab={() => setView("vocab")} />}
+      {view === "game" && session && <GameView session={session} data={data} onFinish={finishSession} onBack={() => setView("home")} />}
+      {view === "result" && session && <ResultView session={session} data={data} onHome={() => setView("home")} onRetry={() => startSession(session.mode)} />}
+      {view === "vocab" && <VocabView data={data} onBack={() => setView("home")} />}
+    </div>
+  );
+}
+
+function HomeView({ data, learnedWords, dueCount, onStart, onVocab }) {
+  const levelPct = ((data.xp % XP_PER_LEVEL) / XP_PER_LEVEL) * 100;
+  const accuracy = data.totalAnswered > 0 ? Math.round((data.correct / data.totalAnswered) * 100) : 0;
+  const totalWords = SEED_WORDS.length;
+
+  return (
+    <div style={{ paddingBottom: 40 }}>
+      {/* Hero */}
+      <div style={{ padding: "44px 20px 24px", background: "linear-gradient(160deg, #0E0E1E 0%, #07070E 100%)", position: "relative", overflow: "hidden" }}>
+        <div style={{ position: "absolute", top: -20, right: -20, fontSize: 120, opacity: 0.04 }}>🇪🇸</div>
+        <div style={{ fontSize: 11, color: "#333", letterSpacing: "0.2em", textTransform: "uppercase", marginBottom: 6 }}>Jelle leert Spaans</div>
+        <h1 style={{ fontFamily: "'Bebas Neue'", fontSize: 48, letterSpacing: "0.05em", lineHeight: 1, marginBottom: 20 }}>
+          <span style={{ color: "#EEEEF8" }}>ESPAÑOL</span><br />
+          <span style={{ color: "#F59E0B" }}>MISSION 🇪🇸</span>
+        </h1>
+
+        {/* Level + XP */}
+        <div style={{ background: "#0D0D1A", border: "1px solid #1A1A2E", borderRadius: 14, padding: "14px 16px", marginBottom: 14 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+            <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
+              <span style={{ fontFamily: "'Bebas Neue'", fontSize: 32, color: "#F59E0B", letterSpacing: "0.05em" }}>LV {data.level}</span>
+              <span style={{ fontSize: 12, color: "#555" }}>{data.xp} XP totaal</span>
+            </div>
+            <div style={{ fontSize: 12, color: "#444" }}>{Math.round(levelPct)}% → LV{data.level + 1}</div>
+          </div>
+          <div style={{ height: 6, background: "#141420", borderRadius: 3, overflow: "hidden" }}>
+            <div style={{ height: "100%", width: `${levelPct}%`, background: "linear-gradient(90deg, #F59E0B, #FF6B35)", borderRadius: 3, transition: "width 0.6s cubic-bezier(0.34,1.56,0.64,1)" }} />
+          </div>
+        </div>
+
+        {/* Stats */}
+        <div style={{ display: "flex", gap: 8 }}>
+          {[
+            { v: `${data.streak}`, l: "dag streak", e: "🔥", c: "#FF6B35" },
+            { v: `${learnedWords}/${totalWords}`, l: "woorden", e: "📚", c: "#4ECDC4" },
+            { v: `${accuracy}%`, l: "accuraat", e: "🎯", c: "#10B981" },
+          ].map(s => (
+            <div key={s.l} style={{ flex: 1, background: "#0D0D1A", border: `1px solid ${s.c}20`, borderRadius: 12, padding: "10px 8px", textAlign: "center" }}>
+              <div style={{ fontSize: 14 }}>{s.e}</div>
+              <div style={{ fontFamily: "'Bebas Neue'", fontSize: 20, color: s.c, letterSpacing: "0.05em" }}>{s.v}</div>
+              <div style={{ fontSize: 10, color: "#444" }}>{s.l}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Due words banner */}
+      {dueCount > 0 && (
+        <div style={{ margin: "16px 16px 0", padding: "12px 16px", background: "#F59E0B15", border: "1px solid #F59E0B30", borderRadius: 12, display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ fontSize: 20 }}>⏰</span>
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: "#F59E0B" }}>{dueCount} woorden te herhalen</div>
+            <div style={{ fontSize: 11, color: "#666" }}>Spaced repetition — perfect moment om te oefenen</div>
+          </div>
+        </div>
+      )}
+
+      {/* Game modes */}
+      <div style={{ padding: "20px 16px 0" }}>
+        <div style={{ fontSize: 10, color: "#333", letterSpacing: "0.15em", textTransform: "uppercase", marginBottom: 14 }}>Kies een modus</div>
+
+        <button className="btn" onClick={() => onStart("smart")} style={{ width: "100%", background: "linear-gradient(135deg, #F59E0B20, #FF6B3520)", border: "1px solid #F59E0B30", borderRadius: 16, padding: "18px 18px", marginBottom: 10, textAlign: "left", display: "flex", alignItems: "center", gap: 14 }}>
+          <div style={{ fontSize: 36 }}>🧠</div>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: 16, fontWeight: 700, color: "#F59E0B" }}>Slimme les</div>
+            <div style={{ fontSize: 12, color: "#666", marginTop: 2 }}>Spaced repetition · jouw zwakke woorden eerst · 5 min</div>
+          </div>
+          <div style={{ fontFamily: "'Bebas Neue'", fontSize: 14, color: "#F59E0B", background: "#F59E0B20", borderRadius: 8, padding: "4px 8px" }}>AANBEVOLEN</div>
+        </button>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+          {[
+            { mode: "translate", emoji: "🔤", label: "Vertaal", desc: "NL → ES" },
+            { mode: "blitz", emoji: "⚡", label: "Blitz", desc: "60 sec sprint" },
+            { mode: "build", emoji: "🧩", label: "Bouw zin", desc: "Woordvolgorde" },
+            { mode: "convo", emoji: "💬", label: "Gesprek", desc: "Met Carlos" },
+          ].map(m => (
+            <button key={m.mode} className="btn" onClick={() => onStart(m.mode)} style={{ background: "#0D0D1A", border: "1px solid #141428", borderRadius: 14, padding: "16px 14px", textAlign: "left" }}>
+              <div style={{ fontSize: 26, marginBottom: 6 }}>{m.emoji}</div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: "#EEEEF8", marginBottom: 2 }}>{m.label}</div>
+              <div style={{ fontSize: 11, color: "#444" }}>{m.desc}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Vocab button */}
+      <div style={{ padding: "12px 16px 0" }}>
+        <button className="btn" onClick={onVocab} style={{ width: "100%", padding: "13px", borderRadius: 13, background: "#0D0D1A", border: "1px solid #141428", color: "#666", fontSize: 13, fontWeight: 500, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
+          📖 Mijn woordenschat ({SEED_WORDS.length} woorden)
+        </button>
+      </div>
+
+      {/* Badges */}
+      {data.badges.length > 0 && (
+        <div style={{ padding: "16px 16px 0" }}>
+          <div style={{ fontSize: 10, color: "#333", letterSpacing: "0.15em", textTransform: "uppercase", marginBottom: 10 }}>Badges</div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {BADGES.filter(b => data.badges.includes(b.id)).map(b => (
+              <div key={b.id} style={{ background: "#0D0D1A", border: "1px solid #F59E0B20", borderRadius: 10, padding: "6px 10px", display: "flex", alignItems: "center", gap: 6 }}>
+                <span style={{ fontSize: 16 }}>{b.emoji}</span>
+                <span style={{ fontSize: 11, color: "#888" }}>{b.label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function GameView({ session, data, onFinish, onBack }) {
+  const [state, setState] = useState({ current: 0, score: 0, answers: [], input: "", feedback: null, lives: 3, convoMessages: [], convoTurns: 0, convoLoading: false, blitzTime: 60, blitzDone: false, buildSelected: [], buildPool: [] });
+  const [loading, setLoading] = useState(false);
+  const [questions, setQuestions] = useState(null);
+  const timerRef = useRef(null);
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    if (session.mode === "convo") {
+      initConvo();
+    } else if (session.mode === "blitz") {
+      setQuestions(session.words);
+      startBlitzTimer();
+    } else {
+      setQuestions(session.words);
+    }
+    return () => clearInterval(timerRef.current);
+  }, []);
+
+  function startBlitzTimer() {
+    timerRef.current = setInterval(() => {
+      setState(prev => {
+        if (prev.blitzTime <= 1) {
+          clearInterval(timerRef.current);
+          return { ...prev, blitzTime: 0, blitzDone: true };
+        }
+        return { ...prev, blitzTime: prev.blitzTime - 1 };
+      });
+    }, 1000);
+  }
+
+  useEffect(() => {
+    if (state.blitzDone) {
+      const results = session.words.slice(0, state.current + 1).map((w, i) => ({
+        id: w.id,
+        quality: state.answers[i] ? 5 : 1,
+      }));
+      onFinish(state.score, state.current + 1, results);
+    }
+  }, [state.blitzDone]);
+
+  async function initConvo() {
+    setLoading(true);
+    const intro = await callClaude(
+      [{ role: "user", content: "Start het gesprek." }],
+      `Je bent Carlos, een vriendelijke Spaanse barista in Barcelona. Je leert een absolute beginner Nederlands Spaans.
+Regels:
+- Spreek ALLEEN Spaans in je berichten
+- Geef ALTIJD een Nederlandse vertaling tussen [haakjes] direct na elke Spaanse zin
+- Houd zinnen HEEL eenvoudig (max 6 woorden per zin)
+- Introduceer 1-2 nieuwe woorden per beurt
+- Wees warm, enthousiast en bemoedigend
+- Als de gebruiker een fout maakt, corrigeer vriendelijk: "¡Casi! Se dice: [correctie]"
+- Start met een simpele begroeting en vraag hoe het gaat`
+    );
+    setState(prev => ({ ...prev, convoMessages: [{ role: "assistant", content: intro }] }));
+    setLoading(false);
+  }
+
+  async function sendConvo() {
+    if (!state.input.trim() || state.convoLoading) return;
+    const msg = state.input.trim();
+    const newMessages = [...state.convoMessages, { role: "user", content: msg }];
+    setState(prev => ({ ...prev, convoMessages: newMessages, input: "", convoLoading: true }));
+
+    const history = newMessages.map(m => ({ role: m.role, content: m.content }));
+    const reply = await callClaude(history,
+      `Je bent Carlos, een vriendelijke Spaanse barista in Barcelona. Leer deze absolute beginner Spaans.
+Regels:
+- Spreek ALLEEN Spaans
+- Geef altijd Nederlandse vertaling tussen [haakjes]
+- Maximaal 2 korte zinnen per beurt
+- Corrigeer fouten vriendelijk
+- Na 5 beurten sluit je het gesprek af met "¡Hasta luego! [Tot ziens!]" en een compliment`
+    );
+
+    const turns = state.convoTurns + 1;
+    setState(prev => ({ ...prev, convoMessages: [...newMessages, { role: "assistant", content: reply }], convoLoading: false, convoTurns: turns }));
+
+    if (turns >= 5 || reply.includes("Hasta luego")) {
+      setTimeout(() => {
+        onFinish(turns, turns, session.words.map(w => ({ id: w.id, quality: 4 })));
+      }, 2000);
+    }
+  }
+
+  function checkAnswer(input, word) {
+    const clean = s => s.toLowerCase().trim().replace(/[áàä]/g, "a").replace(/[éèë]/g, "e").replace(/[íìï]/g, "i").replace(/[óòö]/g, "o").replace(/[úùü]/g, "u").replace(/¿|¡/g, "");
+    return clean(input) === clean(word.es);
+  }
+
+  function submitAnswer() {
+    if (!questions) return;
+    const word = questions[state.current];
+    const correct = checkAnswer(state.input, word);
+    const quality = correct ? 5 : Math.max(0, state.lives - 2);
+    setState(prev => ({ ...prev, feedback: { correct, word, quality }, answers: [...prev.answers, { id: word.id, quality, correct }] }));
+    if (!correct && state.lives > 1) {
+      // shake and reduce lives but don't advance yet
+    }
+  }
+
+  function nextQuestion() {
+    const isLast = state.current >= questions.length - 1;
+    const newScore = state.score + (state.feedback?.correct ? 1 : 0);
+    const newAnswers = [...state.answers];
+
+    if (isLast) {
+      const results = questions.map((w, i) => ({ id: w.id, quality: newAnswers[i]?.quality ?? 0 }));
+      onFinish(newScore, questions.length, results);
+    } else {
+      setState(prev => ({ ...prev, current: prev.current + 1, input: "", feedback: null, lives: 3, score: newScore }));
+      setTimeout(() => inputRef.current?.focus(), 100);
+    }
+  }
+
+  function selectBuildWord(word, idx, fromPool) {
+    if (state.feedback) return;
+    if (fromPool) {
+      setState(prev => ({ ...prev, buildSelected: [...prev.buildSelected, word], buildPool: prev.buildPool.filter((_, i) => i !== idx) }));
+    } else {
+      setState(prev => ({ ...prev, buildPool: [...prev.buildPool, word], buildSelected: prev.buildSelected.filter((_, i) => i !== idx) }));
+    }
+  }
+
+  function checkBuild(word) {
+    const answer = state.buildSelected.join(" ");
+    const correct = checkAnswer(answer, word);
+    const quality = correct ? 5 : 1;
+    setState(prev => ({ ...prev, feedback: { correct, word, quality }, answers: [...prev.answers, { id: word.id, quality, correct }] }));
+  }
+
+  // init build pool
+  useEffect(() => {
+    if (questions && session.mode === "build" && state.buildPool.length === 0 && !state.feedback) {
+      const word = questions[state.current];
+      const correct_words = word.es.split(" ");
+      const distractors = ["el", "la", "un", "con", "por", "que", "muy", "más"].filter(d => !correct_words.includes(d)).slice(0, 2);
+      const pool = [...correct_words, ...distractors].sort(() => Math.random() - 0.5);
+      setState(prev => ({ ...prev, buildPool: pool, buildSelected: [] }));
+    }
+  }, [questions, state.current, state.feedback]);
+
+  // reset build for next question
+  useEffect(() => {
+    if (questions && session.mode === "build" && !state.feedback) {
+      const word = questions[state.current];
+      const correct_words = word.es.split(" ");
+      const distractors = ["el", "la", "un", "con", "por", "que", "muy", "más"].filter(d => !correct_words.includes(d)).slice(0, 2);
+      const pool = [...correct_words, ...distractors].sort(() => Math.random() - 0.5);
+      setState(prev => ({ ...prev, buildPool: pool, buildSelected: [] }));
+    }
+  }, [state.current]);
+
+  if (loading || (!questions && session.mode !== "convo")) return <Loader />;
+
+  const progress = questions ? (state.current / questions.length) : (state.convoTurns / 5);
+  const currentWord = questions?.[state.current];
+
+  return (
+    <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
+      {/* Header */}
+      {session.mode !== "convo" && (
+        <div style={{ padding: "44px 18px 12px", borderBottom: "1px solid #101018" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+            <button className="btn" onClick={onBack} style={{ background: "#101018", border: "none", color: "#555", borderRadius: 8, padding: "6px 10px", fontSize: 12 }}>✕</button>
+            <div style={{ flex: 1, height: 6, background: "#101018", borderRadius: 3, overflow: "hidden" }}>
+              <div style={{ height: "100%", width: `${progress * 100}%`, background: "linear-gradient(90deg, #F59E0B, #FF6B35)", borderRadius: 3, transition: "width 0.4s cubic-bezier(0.34,1.56,0.64,1)" }} />
+            </div>
+            <div style={{ fontSize: 12, color: "#555", minWidth: 40, textAlign: "right" }}>{state.current + 1}/{questions?.length}</div>
+          </div>
+          {/* Lives */}
+          {session.mode !== "blitz" && (
+            <div style={{ display: "flex", gap: 4, justifyContent: "center" }}>
+              {[1, 2, 3].map(i => <span key={i} style={{ fontSize: 16, opacity: i <= state.lives ? 1 : 0.2, transition: "opacity 0.3s" }}>❤️</span>)}
+            </div>
+          )}
+          {session.mode === "blitz" && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <div style={{ fontFamily: "'Bebas Neue'", fontSize: 28, color: state.blitzTime < 15 ? "#EF4444" : "#F59E0B", minWidth: 40 }}>{state.blitzTime}</div>
+              <div style={{ flex: 1, height: 4, background: "#101018", borderRadius: 2 }}>
+                <div style={{ height: "100%", width: `${(state.blitzTime / 60) * 100}%`, background: state.blitzTime < 15 ? "#EF4444" : "#F59E0B", borderRadius: 2, transition: "width 1s linear, background 0.3s" }} />
+              </div>
+              <div style={{ fontFamily: "'Bebas Neue'", fontSize: 22, color: "#10B981" }}>{state.score}</div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Game area */}
+      <div style={{ flex: 1, padding: "24px 18px", overflowY: "auto" }}>
+        {(session.mode === "translate" || session.mode === "smart") && currentWord && (
+          <TranslateMode word={currentWord} state={state} setState={setState} onSubmit={submitAnswer} onNext={nextQuestion} inputRef={inputRef} />
+        )}
+        {session.mode === "build" && currentWord && (
+          <BuildMode word={currentWord} state={state} onSelect={selectBuildWord} onCheck={() => checkBuild(currentWord)} onNext={nextQuestion} />
+        )}
+        {session.mode === "blitz" && currentWord && (
+          <BlitzMode word={currentWord} state={state} setState={setState} onSubmit={submitAnswer} onNext={nextQuestion} inputRef={inputRef} />
+        )}
+        {session.mode === "convo" && (
+          <ConvoMode state={state} onSend={sendConvo} setState={setState} onBack={onBack} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TranslateMode({ word, state, setState, onSubmit, onNext, inputRef }) {
+  const shake = state.feedback && !state.feedback.correct;
+  return (
+    <div style={{ animation: "fadeUp 0.3s ease" }}>
+      <div style={{ textAlign: "center", marginBottom: 32 }}>
+        <div style={{ fontSize: 56, marginBottom: 12 }}>{word.emoji}</div>
+        <div style={{ fontSize: 11, color: "#555", textTransform: "uppercase", letterSpacing: "0.15em", marginBottom: 8 }}>
+          {THEMES[word.theme]?.emoji} {THEMES[word.theme]?.label}
+        </div>
+        <div style={{ fontFamily: "'Bebas Neue'", fontSize: 56, letterSpacing: "0.05em", color: "#EEEEF8", lineHeight: 1 }}>{word.nl}</div>
+        <div style={{ fontSize: 13, color: "#444", marginTop: 8 }}>Hoe zeg je dit in het Spaans?</div>
+      </div>
+
+      <input
+        ref={inputRef}
+        value={state.input}
+        onChange={e => setState(prev => ({ ...prev, input: e.target.value }))}
+        onKeyDown={e => e.key === "Enter" && !state.feedback && onSubmit()}
+        placeholder="Typ het Spaanse woord..."
+        disabled={!!state.feedback}
+        autoFocus
+        style={{
+          width: "100%", background: "#0D0D1A",
+          border: `2px solid ${state.feedback ? (state.feedback.correct ? "#10B981" : "#EF4444") : "#1A1A2E"}`,
+          borderRadius: 16, padding: "16px", color: "#EEEEF8", fontSize: 20,
+          outline: "none", textAlign: "center", marginBottom: 12,
+          transition: "border-color 0.2s",
+          animation: shake ? "shake 0.3s ease" : "none",
+        }}
+      />
+
+      {!state.feedback && (
+        <button className="btn" onClick={onSubmit} style={{ width: "100%", padding: "16px", borderRadius: 16, background: "#F59E0B", color: "#000", fontSize: 15, fontWeight: 700 }}>
+          Controleer ✓
+        </button>
+      )}
+
+      {state.feedback && <FeedbackPanel feedback={state.feedback} onNext={onNext} />}
+    </div>
+  );
+}
+
+function BuildMode({ word, state, onSelect, onCheck, onNext }) {
+  return (
+    <div style={{ animation: "fadeUp 0.3s ease" }}>
+      <div style={{ textAlign: "center", marginBottom: 28 }}>
+        <div style={{ fontSize: 48, marginBottom: 8 }}>{word.emoji}</div>
+        <div style={{ fontSize: 11, color: "#555", textTransform: "uppercase", letterSpacing: "0.15em", marginBottom: 6 }}>Bouw de zin:</div>
+        <div style={{ fontFamily: "'Bebas Neue'", fontSize: 40, letterSpacing: "0.04em", color: "#EEEEF8" }}>{word.nl}</div>
+      </div>
+
+      {/* Answer zone */}
+      <div style={{ minHeight: 54, background: "#0D0D1A", border: `2px solid ${state.feedback ? (state.feedback.correct ? "#10B981" : "#EF4444") : "#1A1A2E"}`, borderRadius: 14, padding: "10px 12px", marginBottom: 14, display: "flex", flexWrap: "wrap", gap: 6, transition: "border-color 0.2s" }}>
+        {state.buildSelected.length === 0 && <span style={{ color: "#2A2A3E", fontSize: 13, alignSelf: "center" }}>Tik woorden hieronder...</span>}
+        {state.buildSelected.map((w, i) => (
+          <button key={i} className="btn" onClick={() => !state.feedback && onSelect(w, i, false)} style={{ background: "#A855F720", border: "1px solid #A855F740", borderRadius: 8, padding: "6px 12px", color: "#A855F7", fontSize: 14, fontWeight: 600 }}>{w}</button>
+        ))}
+      </div>
+
+      {/* Word bank */}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 20 }}>
+        {state.buildPool.map((w, i) => (
+          <button key={i} className="btn" onClick={() => !state.feedback && onSelect(w, i, true)} style={{ background: "#141420", border: "1px solid #252535", borderRadius: 8, padding: "8px 14px", color: "#AAA", fontSize: 14 }}>{w}</button>
+        ))}
+      </div>
+
+      {!state.feedback && (
+        <button className="btn" onClick={onCheck} disabled={state.buildSelected.length === 0} style={{ width: "100%", padding: "15px", borderRadius: 14, background: state.buildSelected.length > 0 ? "#A855F7" : "#141420", color: state.buildSelected.length > 0 ? "#FFF" : "#444", fontSize: 15, fontWeight: 700 }}>
+          Controleer ✓
+        </button>
+      )}
+      {state.feedback && <FeedbackPanel feedback={state.feedback} onNext={onNext} />}
+    </div>
+  );
+}
+
+function BlitzMode({ word, state, setState, onSubmit, onNext, inputRef }) {
+  useEffect(() => {
+    if (state.feedback) {
+      const t = setTimeout(() => {
+        onNext();
+        setState(prev => ({ ...prev, feedback: null, input: "" }));
+        setTimeout(() => inputRef.current?.focus(), 50);
+      }, 500);
+      return () => clearTimeout(t);
+    }
+  }, [state.feedback]);
+
+  return (
+    <div style={{ textAlign: "center", animation: "fadeUp 0.2s ease" }}>
+      <div style={{ fontSize: 72, marginBottom: 8 }}>{word.emoji}</div>
+      <div style={{ fontFamily: "'Bebas Neue'", fontSize: 64, color: state.feedback ? (state.feedback.correct ? "#10B981" : "#EF4444") : "#EEEEF8", letterSpacing: "0.05em", marginBottom: 24, transition: "color 0.2s" }}>{word.nl}</div>
+      <input
+        ref={inputRef}
+        value={state.input}
+        onChange={e => setState(prev => ({ ...prev, input: e.target.value }))}
+        onKeyDown={e => e.key === "Enter" && !state.feedback && onSubmit()}
+        placeholder="Spaans..."
+        autoFocus
+        style={{ width: "100%", background: "#0D0D1A", border: "2px solid #1A1A2E", borderRadius: 16, padding: "16px", color: "#EEEEF8", fontSize: 22, outline: "none", textAlign: "center", marginBottom: 12 }}
+      />
+      <button className="btn" onClick={onSubmit} style={{ width: "100%", padding: "15px", borderRadius: 14, background: "#F59E0B", color: "#000", fontSize: 15, fontWeight: 700 }}>⚡ Nu!</button>
+    </div>
+  );
+}
+
+function ConvoMode({ state, onSend, setState, onBack }) {
+  const bottomRef = useRef(null);
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [state.convoMessages]);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "calc(100vh - 0px)", marginTop: -24, marginLeft: -18, marginRight: -18, width: "calc(100% + 36px)" }}>
+      <div style={{ padding: "44px 18px 12px", background: "#07070E", borderBottom: "1px solid #101018", display: "flex", alignItems: "center", gap: 10 }}>
+        <button className="btn" onClick={onBack} style={{ background: "#101018", border: "none", color: "#555", borderRadius: 8, padding: "6px 10px", fontSize: 12 }}>✕</button>
+        <div style={{ flex: 1 }}>
+          <div style={{ fontFamily: "'Bebas Neue'", fontSize: 18, color: "#FF6B35", letterSpacing: "0.05em" }}>GESPREK MET CARLOS ☕</div>
+          <div style={{ fontSize: 11, color: "#444" }}>{state.convoTurns}/5 beurten</div>
+        </div>
+        <div style={{ display: "flex", gap: 3 }}>
+          {[1, 2, 3, 4, 5].map(i => <div key={i} style={{ width: 8, height: 8, borderRadius: "50%", background: i <= state.convoTurns ? "#FF6B35" : "#1A1A2E" }} />)}
+        </div>
+      </div>
+
+      <div style={{ flex: 1, overflowY: "auto", padding: "16px 16px" }}>
+        {state.convoMessages.map((m, i) => (
+          <div key={i} style={{ display: "flex", justifyContent: m.role === "user" ? "flex-end" : "flex-start", marginBottom: 12, animation: "fadeUp 0.2s ease" }}>
+            {m.role === "assistant" && <div style={{ fontSize: 24, marginRight: 8, alignSelf: "flex-end", marginBottom: 2 }}>👨‍🍳</div>}
+            <div style={{ maxWidth: "78%", background: m.role === "user" ? "#FF6B35" : "#0F0F1E", border: m.role === "assistant" ? "1px solid #1A1A2E" : "none", borderRadius: m.role === "user" ? "16px 16px 4px 16px" : "16px 16px 16px 4px", padding: "10px 14px" }}>
+              <div style={{ fontSize: 14, color: m.role === "user" ? "#000" : "#DDD", lineHeight: 1.6, fontWeight: m.role === "user" ? 600 : 400 }}>{m.content}</div>
+            </div>
+          </div>
+        ))}
+        {state.convoLoading && (
+          <div style={{ display: "flex", gap: 4, padding: "10px 14px", background: "#0F0F1E", border: "1px solid #1A1A2E", borderRadius: "16px 16px 16px 4px", width: 64, marginBottom: 12 }}>
+            {[0, 1, 2].map(i => <div key={i} style={{ width: 6, height: 6, borderRadius: "50%", background: "#555", animation: `pulse 1s ${i * 0.2}s infinite` }} />)}
+          </div>
+        )}
+        <div ref={bottomRef} />
+      </div>
+
+      <div style={{ padding: "10px 16px 28px", background: "#07070E", borderTop: "1px solid #101018" }}>
+        <div style={{ fontSize: 11, color: "#333", marginBottom: 6, textAlign: "center" }}>Reageer in Spaans of Nederlands — Carlos helpt je</div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <input
+            value={state.input}
+            onChange={e => setState(prev => ({ ...prev, input: e.target.value }))}
+            onKeyDown={e => e.key === "Enter" && onSend()}
+            placeholder="Schrijf iets..."
+            style={{ flex: 1, background: "#0F0F1E", border: "1px solid #1A1A2E", borderRadius: 14, padding: "12px 14px", color: "#EEEEF8", fontSize: 14, outline: "none" }}
+          />
+          <button className="btn" onClick={onSend} disabled={state.convoLoading} style={{ background: "#FF6B35", border: "none", borderRadius: 14, padding: "12px 18px", color: "#000", fontSize: 20, fontWeight: 700 }}>›</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FeedbackPanel({ feedback, onNext }) {
+  return (
+    <div style={{ marginTop: 12, animation: "popIn 0.3s ease" }}>
+      <div style={{ background: feedback.correct ? "#10B98115" : "#EF444415", border: `1px solid ${feedback.correct ? "#10B98140" : "#EF444440"}`, borderRadius: 16, padding: "16px", marginBottom: 12 }}>
+        <div style={{ fontSize: 24, marginBottom: 6 }}>{feedback.correct ? "✅ Geweldig!" : "❌ Bijna!"}</div>
+        <div style={{ fontSize: 15, color: "#EEEEF8" }}>
+          {feedback.correct ? (
+            <span>Het is inderdaad <strong style={{ color: "#10B981" }}>{feedback.word.es}</strong> {feedback.word.emoji}</span>
+          ) : (
+            <span>Het juiste antwoord is <strong style={{ color: "#EEEEF8" }}>{feedback.word.es}</strong> {feedback.word.emoji}</span>
+          )}
+        </div>
+        {!feedback.correct && (
+          <div style={{ fontSize: 12, color: "#555", marginTop: 6 }}>Dit woord komt vaker terug totdat je het kent 🧠</div>
+        )}
+      </div>
+      <button className="btn" onClick={onNext} style={{ width: "100%", padding: "15px", borderRadius: 16, background: feedback.correct ? "#10B981" : "#F59E0B", color: "#000", fontSize: 15, fontWeight: 700 }}>
+        Volgende →
+      </button>
+    </div>
+  );
+}
+
+function ResultView({ session, data, onHome, onRetry }) {
+  const score = session.finalScore || 0;
+  const total = session.finalTotal || 1;
+  const pct = Math.round((score / total) * 100);
+  const perfect = score === total;
+
+  return (
+    <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: 24 }}>
+      {perfect && (
+        <div style={{ position: "fixed", inset: 0, pointerEvents: "none", overflow: "hidden" }}>
+          {Array.from({ length: 20 }).map((_, i) => (
+            <div key={i} style={{ position: "absolute", left: `${Math.random() * 100}%`, top: `-10%`, width: 8, height: 8, borderRadius: "50%", background: ["#F59E0B", "#FF6B35", "#10B981", "#4ECDC4", "#A855F7"][i % 5], animation: `confetti ${1 + Math.random()}s ${Math.random() * 0.5}s ease-in forwards` }} />
+          ))}
+        </div>
+      )}
+
+      <div style={{ fontSize: 72, marginBottom: 16, animation: "popIn 0.4s ease" }}>{pct >= 80 ? "🏆" : pct >= 60 ? "🎯" : "💪"}</div>
+      <div style={{ fontFamily: "'Bebas Neue'", fontSize: 64, color: "#F59E0B", letterSpacing: "0.05em", lineHeight: 1 }}>{pct}%</div>
+      <div style={{ fontSize: 16, fontWeight: 700, color: "#EEEEF8", marginBottom: 4, marginTop: 4 }}>{score}/{total} goed</div>
+      <div style={{ fontSize: 14, color: "#666", marginBottom: 28, textAlign: "center" }}>
+        {pct === 100 ? "PERFECT! Je bent een Spaans genie 🌟" : pct >= 80 ? "Uitstekend! Je leert echt snel 🚀" : pct >= 60 ? "Goed bezig! Blijf oefenen 🔥" : "Goed begin! De zwakke woorden komen terug 🧠"}
+      </div>
+
+      <div style={{ display: "flex", gap: 8, marginBottom: 28 }}>
+        {[
+          { v: `+${session.xpGained}`, l: "XP", c: "#F59E0B" },
+          { v: `${data.streak}`, l: "streak", c: "#FF6B35" },
+          { v: `LV${data.level}`, l: "level", c: "#A855F7" },
+        ].map(s => (
+          <div key={s.l} style={{ background: "#0D0D1A", border: `1px solid ${s.c}25`, borderRadius: 14, padding: "12px 16px", textAlign: "center", minWidth: 70 }}>
+            <div style={{ fontFamily: "'Bebas Neue'", fontSize: 26, color: s.c, letterSpacing: "0.05em" }}>{s.v}</div>
+            <div style={{ fontSize: 10, color: "#555" }}>{s.l}</div>
+          </div>
+        ))}
+      </div>
+
+      <button className="btn" onClick={onRetry} style={{ width: "100%", maxWidth: 300, padding: "15px", borderRadius: 16, background: "#F59E0B", color: "#000", fontSize: 15, fontWeight: 700, marginBottom: 10 }}>
+        Nog een ronde 🔄
+      </button>
+      <button className="btn" onClick={onHome} style={{ width: "100%", maxWidth: 300, padding: "15px", borderRadius: 16, background: "#0D0D1A", border: "1px solid #1A1A2E", color: "#666", fontSize: 14 }}>
+        Terug naar menu
+      </button>
+    </div>
+  );
+}
+
+function VocabView({ data, onBack }) {
+  const [filter, setFilter] = useState("all");
+  const words = Object.values(data.words);
+  const filtered = filter === "all" ? words : filter === "learned" ? words.filter(w => w.reps >= 2) : filter === "weak" ? words.filter(w => w.lastQuality !== null && w.lastQuality < 3) : words.filter(w => w.theme === filter);
+
+  return (
+    <div style={{ paddingBottom: 40 }}>
+      <div style={{ padding: "44px 18px 16px", borderBottom: "1px solid #101018", display: "flex", alignItems: "center", gap: 12 }}>
+        <button className="btn" onClick={onBack} style={{ background: "#101018", border: "none", color: "#555", borderRadius: 8, padding: "6px 10px", fontSize: 12 }}>← Terug</button>
+        <h2 style={{ fontFamily: "'Bebas Neue'", fontSize: 24, letterSpacing: "0.05em" }}>WOORDENSCHAT</h2>
+      </div>
+
+      <div style={{ display: "flex", gap: 6, padding: "14px 16px", overflowX: "auto" }}>
+        {[["all", "Alles"], ["learned", "✅ Geleerd"], ["weak", "⚠️ Zwak"], ...Object.entries(THEMES).map(([k, v]) => [k, `${v.emoji} ${v.label}`])].map(([k, l]) => (
+          <button key={k} className="btn" onClick={() => setFilter(k)} style={{ padding: "6px 12px", borderRadius: 8, fontSize: 12, fontWeight: 600, background: filter === k ? "#F59E0B" : "#0D0D1A", border: `1px solid ${filter === k ? "#F59E0B" : "#1A1A2E"}`, color: filter === k ? "#000" : "#666", whiteSpace: "nowrap", flexShrink: 0 }}>
+            {l}
+          </button>
+        ))}
+      </div>
+
+      <div style={{ padding: "0 16px" }}>
+        {filtered.map(w => {
+          const mastered = w.reps >= 3;
+          const learning = w.reps >= 1 && w.reps < 3;
+          const weak = w.lastQuality !== null && w.lastQuality < 3;
+          return (
+            <div key={w.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", background: "#0D0D1A", border: `1px solid ${mastered ? "#10B98125" : weak ? "#EF444420" : "#101018"}`, borderRadius: 12, marginBottom: 6 }}>
+              <span style={{ fontSize: 22 }}>{w.emoji}</span>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 14, fontWeight: 600, color: "#EEEEF8" }}>{w.nl}</div>
+                <div style={{ fontSize: 13, color: "#666" }}>{w.es}</div>
+              </div>
+              <div style={{ textAlign: "right" }}>
+                <div style={{ fontSize: 10, color: mastered ? "#10B981" : weak ? "#EF4444" : learning ? "#F59E0B" : "#444", fontWeight: 700 }}>
+                  {mastered ? "✅ Geleerd" : weak ? "⚠️ Herhalen" : learning ? "📖 Bezig" : "🆕 Nieuw"}
+                </div>
+                <div style={{ fontSize: 9, color: "#333", marginTop: 2 }}>{w.reps} keer goed</div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function Loader() {
+  const [dot, setDot] = useState(0);
+  useEffect(() => { const t = setInterval(() => setDot(d => (d + 1) % 3), 400); return () => clearInterval(t); }, []);
+  return (
+    <div style={{ minHeight: "100vh", background: "#07070E", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 16 }}>
+      <div style={{ fontSize: 52 }}>🇪🇸</div>
+      <div style={{ display: "flex", gap: 6 }}>
+        {[0, 1, 2].map(i => <div key={i} style={{ width: 8, height: 8, borderRadius: "50%", background: "#F59E0B", opacity: dot === i ? 1 : 0.2, transition: "opacity 0.3s" }} />)}
+      </div>
+    </div>
+  );
+}
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(React.createElement(App));
+  </script>
+</body>
+</html>
